@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ! java -version 2>&1 | grep -Eq "version \"$INPUT_JAVA_VERSION[.\"]"; then
+if ! java -version 2>&1 | grep -Eq "version \"${INPUT_JAVA_VERSION}[.\"]"; then
   echo "::error::JDK $INPUT_JAVA_VERSION not found (java -version: $(java -version 2>&1 | head -1)). Check JAVA_HOME in the runner's .env."
   exit 1
 fi

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # check() bodies are eval'd later on purpose
 # Exercises the hooks and ci-janitor against a throwaway CI_ROOT. Runs in
 # self_test.yml on Linux and macOS (bash 3.2), and by hand on a machine
 # before provisioning it: nothing outside the temp dir is touched.
@@ -44,7 +45,7 @@ mkdir -p "$GITHUB_WORKSPACE"/{build,.dart_tool,lib,android/.gradle,ios/Pods} \
 touch "$GITHUB_WORKSPACE/.env" "$RUNNER_TEMP/upload-keystore.jks"
 
 # --- lock primitives --------------------------------------------------------
-# shellcheck source=../lib/ci-lib.sh
+# shellcheck source=host/lib/ci-lib.sh
 . "$CI_ROOT/lib/ci-lib.sh"
 check "lock: take a free lock" ci_lock_try "$tmp/l1" $$
 check "lock: refuse a held lock" eval '! ci_lock_try "$tmp/l1" 1'

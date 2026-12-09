@@ -12,7 +12,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-url= token= labels=ios,android name= dir= version=
+url='' token='' labels=ios,android name='' dir='' version=''
 
 while [ $# -gt 0 ]; do
   case $1 in

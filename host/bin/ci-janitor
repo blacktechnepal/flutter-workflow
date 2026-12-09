@@ -15,11 +15,11 @@
 set -uo pipefail
 
 CI_ROOT=${CI_ROOT:-/opt/ci}
-# shellcheck source=../lib/ci-lib.sh
+# shellcheck source=host/lib/ci-lib.sh
 . "$CI_ROOT/lib/ci-lib.sh"
 ci_load_conf
 
-quick= dry= force=
+quick='' dry='' force=''
 for arg in "$@"; do
   case $arg in
     --quick) quick=1 ;;
@@ -116,7 +116,7 @@ done
 forks="$CI_ROOT/shorebird/bin/cache/flutter"
 if [ -d "$forks" ]; then
   n=0
-  # shellcheck disable=SC2012 # names are git revisions, no odd characters
+  # shellcheck disable=SC2045 # names are git revisions, no odd characters
   for fork in $(ls -1t "$forks" 2>/dev/null); do
     n=$((n + 1))
     [ "$n" -le "$SHOREBIRD_KEEP" ] && continue

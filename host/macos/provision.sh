@@ -67,7 +67,7 @@ job_running() {
 }
 
 configure_runners() {
-  local conf_dirs dir found= jh
+  local conf_dirs dir found='' jh
   jh=$(java_home || true)
   # shellcheck source=/dev/null
   conf_dirs=$(. "$CI_ROOT/ci.conf" 2>/dev/null && echo "${CI_RUNNER_DIRS:-}")

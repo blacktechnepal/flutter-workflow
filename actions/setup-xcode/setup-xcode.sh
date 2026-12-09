@@ -6,7 +6,8 @@ for candidate in "/Applications/Xcode-$v.app" "/Applications/Xcode_$v.app"; do
   [ -d "$candidate" ] && app=$candidate && break
 done
 if [ -z "$app" ]; then
-  echo "::error::Xcode $v is not installed on this runner. Installed: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' '). Add it to host/macos/xcode-versions.txt and install it, or change xcode-version."
+  installed=$(find /Applications -maxdepth 1 -name 'Xcode*.app' 2> /dev/null | tr '\n' ' ')
+  echo "::error::Xcode $v is not installed on this runner. Installed: ${installed:-none}. Add it to host/macos/xcode-versions.txt and install it, or change xcode-version."
   exit 1
 fi
 dev="$app/Contents/Developer"

@@ -9,7 +9,7 @@
 set -uo pipefail
 
 CI_ROOT=${CI_ROOT:-/opt/ci}
-# shellcheck source=../lib/ci-lib.sh
+# shellcheck source=host/lib/ci-lib.sh
 . "$CI_ROOT/lib/ci-lib.sh"
 ci_load_conf
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# shellcheck source=../../host/lib/ci-lib.sh
+# shellcheck source=host/lib/ci-lib.sh
 . "$GITHUB_ACTION_PATH/../../host/lib/ci-lib.sh"
 : "${CI_ROOT:?This runner is not provisioned (no CI_ROOT). See the Machine setup section of the flutter-workflow README.}"
 

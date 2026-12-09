@@ -116,7 +116,7 @@ To test a branch of this repo, use `...ios_release.yml@my-branch` and pass `work
 
 Tags are semver (`v1.2.0`), and the major tag `v1` moves to the latest `v1.x`. A breaking input change becomes `v2`, and `v1` keeps working until every app has moved. Every change gets a line in `CHANGELOG.md`.
 
-To release `v1.x.y`: merge to `main`, then run `git tag v1.x.y && git tag -f v1 && git push origin v1.x.y && git push -f origin v1`.
+To release `v1.x.y`: merge to `master`, then run `git tag v1.x.y && git tag -f v1 && git push origin v1.x.y && git push -f origin v1`.
 
 ## Layout
 
