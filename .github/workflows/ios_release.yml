@@ -191,7 +191,11 @@ jobs:
           NOTES_LOCALE: ${{ inputs.release-notes-locale }}
         run: |
           set -euo pipefail
-          ipa=$(ls build/ios/ipa/*.ipa | head -1)
+          ipa=''
+          for f in build/ios/ipa/*.ipa; do
+            [ -f "$f" ] && ipa=$f && break
+          done
+          [ -n "$ipa" ] || { echo "::error::No IPA in build/ios/ipa"; exit 1; }
           set -- --path "$ipa"
           if [ "$SUBMIT" = true ]; then
             set -- "$@" --app-store --cancel-previous-submissions --release-type "$RELEASE_TYPE"
