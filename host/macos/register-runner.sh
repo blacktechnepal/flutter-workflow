@@ -46,7 +46,11 @@ esac
 
 if [ ! -x "$dir/config.sh" ]; then
   if [ -z "$version" ]; then
-    version=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name)
+    # The release page redirect, not the API: the API allows 60 anonymous
+    # calls an hour per IP, which a shared office connection runs out of.
+    version=$(curl -fsSI https://github.com/actions/runner/releases/latest |
+      awk -F/ 'tolower($1) ~ /^location:/ { print $NF }' | tr -d '\r')
+    [ -n "$version" ] || { echo "could not find the latest runner version; pass --version <x.y.z>" >&2; exit 1; }
   fi
   version=${version#v}
   echo "Downloading runner $version ($arch) into $dir"
