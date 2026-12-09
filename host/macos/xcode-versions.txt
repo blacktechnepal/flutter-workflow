@@ -1,0 +1,5 @@
+# Xcode versions this Mac must have, one per line, installed as
+# /Applications/Xcode-<version>.app. Apps choose one with the workflows'
+# `xcode-version` input; provision.sh checks each is installed and ready.
+# Install a new one first, then let apps move to it.
+26.3

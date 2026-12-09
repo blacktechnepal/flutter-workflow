@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: provision.sh fills in @CI_ROOT@ and @CI_PATH@ and installs it
+     as ~/Library/LaunchAgents/flutter-workflow.ci-janitor.plist.
+     Runs at 03:00, 04:00 and 05:00: a run is skipped while a job holds the
+     machine, so the later ones catch a night with a long build. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>flutter-workflow.ci-janitor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@CI_ROOT@/bin/ci-janitor</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CI_ROOT</key>
+    <string>@CI_ROOT@</string>
+    <key>PATH</key>
+    <string>@CI_PATH@</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>5</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>@CI_ROOT@/janitor.log</string>
+  <key>StandardErrorPath</key>
+  <string>@CI_ROOT@/janitor.log</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+</dict>
+</plist>
