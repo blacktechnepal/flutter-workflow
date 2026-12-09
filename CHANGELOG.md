@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install codemagic-cli-tools in a venv on the system Python and Android command-line tools from Google, not Homebrew
+
 ## 1.0.0 (2026-12-09)
 
 - Add `ios_release.yml`, `ios_patch.yml`, `android_release.yml`, `android_patch.yml`

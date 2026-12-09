@@ -15,6 +15,7 @@ host=$(dirname "$here")
 CI_ROOT=${CI_ROOT:-/opt/ci}
 
 # Pins. Bump here, then re-run this script on every Mac.
+# codemagic-cli-tools must support the system Python (/usr/bin/python3).
 CODEMAGIC_CLI_TOOLS_VERSION=0.73.2
 JDK_MAJOR=17
 
@@ -109,26 +110,21 @@ if [ -n "$runners_only" ]; then
   exit 0
 fi
 
-command -v brew >/dev/null || die "Homebrew is missing: https://brew.sh"
-
-step "Homebrew packages"
-brew_formula() { brew list --formula "$1" >/dev/null 2>&1 || brew install "$1"; }
-brew_cask() { brew list --cask "$1" >/dev/null 2>&1 || brew install --cask "$1"; }
-command -v jq >/dev/null || brew_formula jq
-command -v pod >/dev/null || brew_formula cocoapods
-brew_formula pipx
-java_home >/dev/null || brew_cask "temurin@$JDK_MAJOR"
-command -v sdkmanager >/dev/null || brew_cask android-commandlinetools
-JAVA_HOME=$(java_home) || die "JDK $JDK_MAJOR not found after install"
+# Homebrew only fills gaps (jq, CocoaPods, JDK). The CI tools themselves are
+# installed without it: on Intel Macs with a recent macOS, Homebrew has no
+# prebuilt packages and compiles from source, and a /usr/local owned by
+# another account blocks it entirely.
+step "Host tools"
+brew_install() {
+  command -v brew > /dev/null || die "$1 is missing and Homebrew is not available to install it"
+  brew install "$@"
+}
+command -v jq > /dev/null || brew_install jq
+command -v pod > /dev/null || brew_install cocoapods
+java_home > /dev/null || brew_install --cask "temurin@$JDK_MAJOR"
+JAVA_HOME=$(java_home) || die "JDK $JDK_MAJOR not found"
 export JAVA_HOME
-echo "JAVA_HOME=$JAVA_HOME"
-
-step "codemagic-cli-tools $CODEMAGIC_CLI_TOOLS_VERSION (app-store-connect, keychain, xcode-project)"
-current=$(pipx runpip codemagic-cli-tools show codemagic-cli-tools 2>/dev/null | awk '/^Version:/ { print $2 }' || true)
-if [ "$current" != "$CODEMAGIC_CLI_TOOLS_VERSION" ]; then
-  pipx install --force "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
-fi
-app-store-connect --version
+echo "jq: $(command -v jq) · pod: $(command -v pod) · JAVA_HOME=$JAVA_HOME"
 
 step "Layout in $CI_ROOT"
 for d in bin lib hooks flutter toolcache gradle pub-cache cocoapods locks/machine tools; do
@@ -150,11 +146,42 @@ EOF
   echo "wrote $CI_ROOT/ci.conf"
 fi
 
+step "codemagic-cli-tools $CODEMAGIC_CLI_TOOLS_VERSION (app-store-connect, keychain, xcode-project)"
+# A private venv on the system Python; the commands are linked into
+# $CI_ROOT/bin, which is on every runner's PATH.
+venv="$CI_ROOT/venv"
+if [ ! -x "$venv/bin/python" ]; then
+  /usr/bin/python3 -m venv "$venv"
+  "$venv/bin/python" -m pip install --quiet --upgrade pip
+fi
+current=$("$venv/bin/python" -m pip show codemagic-cli-tools 2> /dev/null | awk '/^Version:/ { print $2 }' || true)
+if [ "$current" != "$CODEMAGIC_CLI_TOOLS_VERSION" ]; then
+  "$venv/bin/python" -m pip install --quiet "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
+fi
+for tool in app-store-connect keychain xcode-project; do
+  ln -sf "$venv/bin/$tool" "$CI_ROOT/bin/$tool"
+done
+"$CI_ROOT/bin/app-store-connect" --version
+
 step "Android SDK in $CI_ROOT/android-sdk (CI's own; Gradle adds what each app needs)"
+sdk="$CI_ROOT/android-sdk"
+sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+if [ ! -x "$sdkmanager" ]; then
+  zip=$(curl -fsSL https://dl.google.com/android/repository/repository2-3.xml |
+    grep -oE 'commandlinetools-mac-[0-9]+_latest\.zip' | sort -t- -k3 -n | tail -1)
+  [ -n "$zip" ] || die "could not find the Android command-line tools download"
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/tools.zip" "https://dl.google.com/android/repository/$zip"
+  unzip -q "$tmp/tools.zip" -d "$tmp"
+  mkdir -p "$sdk/cmdline-tools"
+  rm -rf "$sdk/cmdline-tools/latest"
+  mv "$tmp/cmdline-tools" "$sdk/cmdline-tools/latest"
+  rm -rf "$tmp"
+fi
 set +o pipefail
-yes | sdkmanager --sdk_root="$CI_ROOT/android-sdk" --licenses > /dev/null
+yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null
 set -o pipefail
-sdkmanager --sdk_root="$CI_ROOT/android-sdk" "platform-tools" "cmdline-tools;latest" > /dev/null
+"$sdkmanager" --sdk_root="$sdk" "platform-tools" > /dev/null
 echo "ok"
 
 step "Xcode"
