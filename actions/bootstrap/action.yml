@@ -1,0 +1,35 @@
+name: Bootstrap Flutter app
+description: >-
+  Writes .env from the DOT_ENV secret, then resolves dependencies with
+  `flutter pub get`, or `melos bootstrap` for a Melos workspace.
+inputs:
+  working-directory:
+    default: .
+  dot-env:
+    description: Whole .env file content. Empty = no .env written.
+    default: ''
+  melos:
+    description: "'true' to run melos bootstrap after pub get."
+    default: 'false'
+  melos-version:
+    default: ^8.9.0
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DOT_ENV: ${{ inputs.dot-env }}
+        INPUT_MELOS: ${{ inputs.melos }}
+        INPUT_MELOS_VERSION: ${{ inputs.melos-version }}
+      run: |
+        set -euo pipefail
+        if [ -n "$DOT_ENV" ]; then
+          (umask 077 && printf '%s\n' "$DOT_ENV" > .env)
+          echo "wrote .env ($(grep -c '=' .env) keys)"
+        fi
+        flutter pub get
+        if [ "$INPUT_MELOS" = true ]; then
+          dart pub global activate melos "$INPUT_MELOS_VERSION"
+          melos bootstrap
+        fi

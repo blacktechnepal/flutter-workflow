@@ -1,0 +1,22 @@
+name: Clean up secrets
+description: >-
+  Removes .env, the decoded keystore and the signing keychain, and restores
+  the login keychain. Run with `if: always()` as the job's last step. The
+  job-completed hook does the same as a backstop.
+inputs:
+  working-directory:
+    default: .
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -u
+        rm -f .env "${RUNNER_TEMP:-/nonexistent}/upload-keystore.jks"
+        if [ "$(uname -s)" = Darwin ] && [ -n "${CI_KEYCHAIN:-}" ]; then
+          keychain use-login > /dev/null 2>&1 || true
+          security delete-keychain "$CI_KEYCHAIN" 2> /dev/null || true
+        fi
+        rm -rf "${RUNNER_TEMP:-/nonexistent}/certificates" "${RUNNER_TEMP:-/nonexistent}/export_options.plist"
+        exit 0

@@ -1,0 +1,31 @@
+name: Set up Flutter (shared runner cache)
+description: >-
+  Installs the app's Flutter version once per machine under $CI_ROOT/flutter
+  and puts it on PATH. Reads .fvmrc unless a version is given.
+inputs:
+  version:
+    description: Flutter version, e.g. 3.47.0. Empty = read version-file.
+    default: ''
+  version-file:
+    description: FVM config to read the version from, relative to working-directory.
+    default: .fvmrc
+  working-directory:
+    default: .
+  precache:
+    description: Platforms to download engine artifacts for, comma-separated (ios, android). Empty = none.
+    default: ''
+outputs:
+  version:
+    description: The Flutter version in use.
+    value: ${{ steps.flutter.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: flutter
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_VERSION_FILE: ${{ inputs.version-file }}
+        INPUT_PRECACHE: ${{ inputs.precache }}
+      run: bash "$GITHUB_ACTION_PATH/setup-flutter.sh"
