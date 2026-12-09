@@ -156,10 +156,16 @@ if [ ! -x "$venv/bin/python" ]; then
 fi
 current=$("$venv/bin/python" -m pip show codemagic-cli-tools 2> /dev/null | awk '/^Version:/ { print $2 }' || true)
 if [ "$current" != "$CODEMAGIC_CLI_TOOLS_VERSION" ]; then
-  "$venv/bin/python" -m pip install --quiet "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
+  # Prebuilt `cryptography` only: building it needs Rust and OpenSSL headers.
+  "$venv/bin/python" -m pip install --quiet --only-binary=cryptography \
+    "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
 fi
+# Wrappers rather than symlinks: they silence the system Python's
+# end-of-life warnings, which would otherwise fill every job log.
 for tool in app-store-connect keychain xcode-project; do
-  ln -sf "$venv/bin/$tool" "$CI_ROOT/bin/$tool"
+  rm -f "$CI_ROOT/bin/$tool"
+  printf '#!/bin/sh\nPYTHONWARNINGS=ignore exec "%s" "$@"\n' "$venv/bin/$tool" > "$CI_ROOT/bin/$tool"
+  chmod 0755 "$CI_ROOT/bin/$tool"
 done
 "$CI_ROOT/bin/app-store-connect" --version
 
