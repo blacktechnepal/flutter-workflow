@@ -1,0 +1,19 @@
+name: Set up Shorebird
+description: >-
+  Installs the Shorebird CLI under $CI_ROOT/shorebird, pinned to the commit
+  the Shorebird server in use speaks, and puts it on PATH. Expects SHOREBIRD_TOKEN
+  in the job environment.
+inputs:
+  flavor:
+    description: Flavor that must have an app id in shorebird.yaml. Empty = only app_id is checked.
+    default: ''
+  working-directory:
+    default: .
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_FLAVOR: ${{ inputs.flavor }}
+      run: bash "$GITHUB_ACTION_PATH/setup-shorebird.sh"

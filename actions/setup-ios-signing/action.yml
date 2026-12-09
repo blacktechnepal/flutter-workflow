@@ -1,0 +1,30 @@
+name: Set up iOS signing
+description: >-
+  App Store signing in a throwaway keychain: fetches (or creates) the
+  distribution certificate and App Store profiles through the App Store
+  Connect API, and writes export options for the build. Expects
+  APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER,
+  APP_STORE_CONNECT_PRIVATE_KEY and CERTIFICATE_PRIVATE_KEY in the job
+  environment. Always run actions/cleanup afterwards.
+inputs:
+  bundle-id:
+    description: The app's bundle id. Profiles are also fetched for ids under it (extensions).
+    required: true
+  xcode-project:
+    description: Xcode project to apply the profiles to, relative to working-directory.
+    default: ios/Runner.xcodeproj
+  working-directory:
+    default: .
+outputs:
+  export-options-plist:
+    value: ${{ steps.signing.outputs.export-options-plist }}
+runs:
+  using: composite
+  steps:
+    - id: signing
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BUNDLE_ID: ${{ inputs.bundle-id }}
+        XCODE_PROJECT: ${{ inputs.xcode-project }}
+      run: bash "$GITHUB_ACTION_PATH/setup-ios-signing.sh"

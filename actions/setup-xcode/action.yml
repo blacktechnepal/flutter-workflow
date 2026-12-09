@@ -1,0 +1,15 @@
+name: Select Xcode
+description: >-
+  Selects /Applications/Xcode-<version>.app for the rest of the job through
+  DEVELOPER_DIR, without touching the machine-wide xcode-select.
+inputs:
+  version:
+    description: Xcode version, e.g. 26.3. Must be installed on the runner (host/macos/xcode-versions.txt).
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/setup-xcode.sh"

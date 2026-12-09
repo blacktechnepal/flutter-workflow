@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+for tool in keychain app-store-connect xcode-project; do
+  command -v "$tool" > /dev/null || { echo "::error::$tool not found: run host/macos/provision.sh on this runner"; exit 1; }
+done
+for var in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
+  if [ -z "${!var:-}" ]; then
+    echo "::error::$var is empty: pass the secret to the workflow"
+    exit 1
+  fi
+done
+
+keychain_path="$RUNNER_TEMP/ci-signing.keychain-db"
+certificates="$RUNNER_TEMP/certificates"
+export_options="$RUNNER_TEMP/export_options.plist"
+
+# Makes the temporary keychain the default for this session until
+# actions/cleanup (or the job-completed hook) restores the login keychain.
+keychain initialize --path "$keychain_path"
+echo "CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
+
+# With --create, a distribution certificate is created for
+# CERTIFICATE_PRIVATE_KEY when none exists for that key yet.
+app-store-connect fetch-signing-files "$BUNDLE_ID" \
+  --platform IOS --type IOS_APP_STORE --create \
+  --certificates-dir "$certificates"
+keychain add-certificates --path "$keychain_path" --certificate "$certificates/*.p12"
+
+# manageAppVersionAndBuildNumber=false: Xcode must not rewrite the build
+# number at export, or the build stops matching its Shorebird release.
+xcode-project use-profiles \
+  --project "$XCODE_PROJECT" \
+  --export-options-plist "$export_options" \
+  --custom-export-options '{"manageAppVersionAndBuildNumber": false}'
+
+rm -rf "$certificates"
+echo "export-options-plist=$export_options" >> "$GITHUB_OUTPUT"
