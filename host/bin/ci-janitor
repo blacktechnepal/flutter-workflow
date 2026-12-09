@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Deletes what CI stops needing, so the disk never fills up again.
+#
+#   ci-janitor            nightly run (LaunchAgent / systemd timer); skipped
+#                         while a job holds the machine lock
+#   ci-janitor --quick    from job-started when disk is low; skips caches a
+#                         running job may be using
+#   ci-janitor --dry-run  print what would go, delete nothing
+#   ci-janitor --force    run even while a job is running
+#
+# Only deletes caches, old logs and stale workspaces: everything here is
+# downloaded or rebuilt again when needed. On a Mac shared with a person
+# (a runner user that is also someone's everyday account) it never touches archives, simulators,
+# device support or anything else a person may want.
+set -uo pipefail
+
+CI_ROOT=${CI_ROOT:-/opt/ci}
+# shellcheck source=../lib/ci-lib.sh
+. "$CI_ROOT/lib/ci-lib.sh"
+ci_load_conf
+
+quick= dry= force=
+for arg in "$@"; do
+  case $arg in
+    --quick) quick=1 ;;
+    --dry-run) dry=1 ;;
+    --force) force=1 ;;
+    *)
+      echo "usage: ci-janitor [--quick] [--dry-run] [--force]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+FLUTTER_DAYS=${CI_JANITOR_FLUTTER_DAYS:-30}
+SHOREBIRD_DAYS=${CI_JANITOR_SHOREBIRD_DAYS:-30}
+SHOREBIRD_KEEP=${CI_JANITOR_SHOREBIRD_KEEP:-3}
+WORKSPACE_DAYS=${CI_JANITOR_WORKSPACE_DAYS:-14}
+LOG_DAYS=${CI_JANITOR_LOG_DAYS:-7}
+DERIVED_DATA_DAYS=${CI_JANITOR_DERIVED_DATA_DAYS:-7}
+GRADLE_MODULES_MAX_GB=${CI_JANITOR_GRADLE_MODULES_MAX_GB:-10}
+PUB_CACHE_MAX_GB=${CI_JANITOR_PUB_CACHE_MAX_GB:-8}
+COCOAPODS_CACHE_MAX_GB=${CI_JANITOR_COCOAPODS_CACHE_MAX_GB:-5}
+
+log() { printf '%s ci-janitor: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+remove() {
+  local path
+  for path in "$@"; do
+    [ -e "$path" ] || continue
+    if [ -n "$dry" ]; then
+      log "would remove $path"
+    else
+      log "removing $path"
+      rm -rf "$path"
+    fi
+  done
+}
+
+job_running() {
+  local s
+  for s in "$CI_ROOT"/locks/machine/slot-*; do
+    [ -d "$s" ] && ci_pid_alive "$(cat "$s/pid" 2>/dev/null)" && return 0
+  done
+  return 1
+}
+
+if [ -z "$quick" ] && [ -z "$force" ] && job_running; then
+  log "a job is running; skipping (next scheduled run will retry)"
+  exit 0
+fi
+
+before=$(ci_free_gb "$CI_ROOT")
+log "start (${before} GB free)${quick:+ quick}${dry:+ dry-run}"
+
+# --- runner directories --------------------------------------------------
+# shellcheck disable=SC2086 # CI_RUNNER_DIRS is a list of globs on purpose
+for runner in $CI_RUNNER_DIRS; do
+  [ -d "$runner" ] || continue
+
+  if [ -d "$runner/_diag" ]; then
+    find "$runner/_diag" -type f -name '*.log' -mtime +"$LOG_DAYS" 2>/dev/null |
+      while IFS= read -r f; do remove "$f"; done
+  fi
+
+  for repo in "$runner"/_work/*; do
+    [ -d "$repo" ] || continue
+    case $(basename "$repo") in
+      _tool | _actions | _temp | _PipelineMapping | _update) continue ;;
+    esac
+    marker="$repo/.ci-last-used"
+    if [ -f "$marker" ]; then
+      ci_older_than_days "$marker" "$WORKSPACE_DAYS" && remove "$repo"
+    else
+      ci_older_than_days "$repo" "$WORKSPACE_DAYS" && remove "$repo"
+    fi
+  done
+done
+
+# --- Flutter SDKs (actions/setup-flutter) --------------------------------
+for sdk in "$CI_ROOT"/flutter/*; do
+  [ -d "$sdk" ] || continue
+  stamp="$sdk/.last-used"
+  [ -f "$stamp" ] || stamp=$sdk
+  ci_older_than_days "$stamp" "$FLUTTER_DAYS" || continue
+  lock="$CI_ROOT/locks/flutter-$(basename "$sdk")"
+  if ci_lock_try "$lock" "$$"; then
+    remove "$sdk"
+    ci_lock_release "$lock" "$$"
+  fi
+done
+
+# --- Shorebird's Flutter forks -------------------------------------------
+# Keep the newest few whatever their age; older ones are downloaded again
+# if a patch ever needs them.
+forks="$CI_ROOT/shorebird/bin/cache/flutter"
+if [ -d "$forks" ]; then
+  n=0
+  # shellcheck disable=SC2012 # names are git revisions, no odd characters
+  for fork in $(ls -1t "$forks" 2>/dev/null); do
+    n=$((n + 1))
+    [ "$n" -le "$SHOREBIRD_KEEP" ] && continue
+    ci_older_than_days "$forks/$fork" "$SHOREBIRD_DAYS" && remove "$forks/$fork"
+  done
+fi
+
+# --- Gradle ----------------------------------------------------------------
+remove "$CI_GRADLE_HOME"/caches/build-cache-*
+if [ -d "$CI_GRADLE_HOME/daemon" ]; then
+  find "$CI_GRADLE_HOME/daemon" -type f -name '*.log' -mtime +"$LOG_DAYS" 2>/dev/null |
+    while IFS= read -r f; do remove "$f"; done
+fi
+
+# --- macOS: Xcode ----------------------------------------------------------
+if [ "$(uname -s)" = Darwin ]; then
+  derived="$HOME/Library/Developer/Xcode/DerivedData"
+  if [ -d "$derived" ]; then
+    for d in "$derived"/*; do
+      [ -d "$d" ] || continue
+      ci_older_than_days "$d" "$DERIVED_DATA_DAYS" && remove "$d"
+    done
+  fi
+fi
+
+# --- caches a running job may use: full run only ---------------------------
+if [ -z "$quick" ]; then
+  if [ "$(ci_size_gb "$CI_GRADLE_HOME/caches/modules-2")" -ge "$GRADLE_MODULES_MAX_GB" ]; then
+    remove "$CI_GRADLE_HOME/caches/modules-2"
+  fi
+  if [ "$(ci_size_gb "$CI_PUB_CACHE")" -ge "$PUB_CACHE_MAX_GB" ]; then
+    remove "$CI_PUB_CACHE/hosted" "$CI_PUB_CACHE/git"
+  fi
+  if [ "$(uname -s)" = Darwin ]; then
+    pods="$HOME/Library/Caches/CocoaPods"
+    if [ "$(ci_size_gb "$pods")" -ge "$COCOAPODS_CACHE_MAX_GB" ]; then
+      remove "$pods"
+    fi
+  fi
+fi
+
+after=$(ci_free_gb "$CI_ROOT")
+log "done (${after} GB free, was ${before})"
