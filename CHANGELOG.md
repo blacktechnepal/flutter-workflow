@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install the app's NDK with sdkmanager in `setup-android` and repair a nested NDK install
+
 ## 1.1.1 (2026-12-09)
 
 - Match the iOS bundle id exactly when fetching signing files; add `extension-bundle-ids` for app extensions

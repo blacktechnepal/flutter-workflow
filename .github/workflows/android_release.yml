@@ -142,6 +142,7 @@ jobs:
           keystore-password: ${{ secrets.ANDROID_STORE_PASSWORD }}
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
           key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          working-directory: ${{ inputs.working-directory }}
 
       - if: inputs.shorebird
         uses: ./.flutter-workflow/actions/setup-shorebird

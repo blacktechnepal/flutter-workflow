@@ -1,6 +1,7 @@
 name: Set up Android build
 description: >-
-  Checks the runner's provisioned JDK and Android SDK, and decodes the upload
+  Checks the runner's provisioned JDK and Android SDK, installs the NDK the
+  app builds with (Gradle's own NDK download is unreliable), and decodes the upload
   keystore into $RUNNER_TEMP. Exports ANDROID_KEYSTORE_PATH,
   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEYSTORE_ALIAS and
   ANDROID_KEYSTORE_PRIVATE_KEY_PASSWORD for the app's build.gradle(.kts).
@@ -17,10 +18,14 @@ inputs:
     default: ''
   key-password:
     default: ''
+  working-directory:
+    description: Where the app's pubspec.yaml is. Its android/app build file is read for an ndkVersion override.
+    default: .
 runs:
   using: composite
   steps:
     - shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_JAVA_VERSION: ${{ inputs.java-version }}
         KEYSTORE_B64: ${{ inputs.keystore-base64 }}
