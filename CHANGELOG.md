@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.1 (2026-12-09)
+
 - Match the iOS bundle id exactly when fetching signing files; add `extension-bundle-ids` for app extensions
 
 ## 1.1.0 (2026-12-09)
