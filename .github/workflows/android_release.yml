@@ -1,5 +1,7 @@
-# Reusable: `shorebird release android` → Google Play, plus a side-load APK.
-# Runs on a Linux runner by default; `runner: macos` sends it to a Mac runner.
+# Reusable: Android store release. `shorebird release android` (or a plain
+# `flutter build appbundle` with `shorebird: false`) → Google Play, plus a
+# side-load APK. Runs on a Linux runner by default; `runner: macos` sends
+# it to a Mac runner.
 name: Android release
 
 on:
@@ -24,11 +26,12 @@ on:
         type: string
         default: .
       flavor:
+        description: Build flavor. Empty = an app without flavors.
         type: string
-        required: true
+        default: ''
       entry-point:
         type: string
-        required: true
+        default: lib/main.dart
       package-name:
         type: string
         required: true
@@ -36,6 +39,13 @@ on:
         description: Empty = read .fvmrc.
         type: string
         default: ''
+      shorebird:
+        description: >-
+          Build with `shorebird release android` (registers a patchable
+          release on the Shorebird server). false = plain `flutter build
+          appbundle`, which never contacts Shorebird.
+        type: boolean
+        default: true
       melos:
         type: boolean
         default: false
@@ -63,15 +73,15 @@ on:
         type: string
         default: ''
       release-notes:
-        description: File with the "What's new" text, relative to working-directory. Empty = none.
+        description: >-
+          Glob of "What's new" files named <anything>_<locale>.txt, relative to
+          working-directory. Empty = none.
         type: string
-        default: release_notes_en-US.txt
-      release-notes-locale:
-        type: string
-        default: en-US
+        default: release_notes_*.txt
     secrets:
       SHOREBIRD_TOKEN:
-        required: true
+        description: Required when `shorebird` is true.
+        required: false
       ANDROID_KEYSTORE_BASE64:
         required: true
       ANDROID_STORE_PASSWORD:
@@ -81,6 +91,7 @@ on:
       ANDROID_KEY_PASSWORD:
         required: true
       PLAY_SERVICE_ACCOUNT_JSON:
+        description: Required when `upload` is true.
         required: false
       DOT_ENV:
         required: false
@@ -102,7 +113,6 @@ jobs:
       FLAVOR: ${{ inputs.flavor }}
       ENTRY_POINT: ${{ inputs.entry-point }}
       CI_SCRIPTS: ${{ github.workspace }}/.flutter-workflow/scripts
-      OUT: ${{ inputs.working-directory }}/build/app/outputs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -133,7 +143,8 @@ jobs:
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
           key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
-      - uses: ./.flutter-workflow/actions/setup-shorebird
+      - if: inputs.shorebird
+        uses: ./.flutter-workflow/actions/setup-shorebird
         with:
           flavor: ${{ inputs.flavor }}
           working-directory: ${{ inputs.working-directory }}
@@ -150,34 +161,52 @@ jobs:
           PREPARE_COMMAND: ${{ inputs.prepare-command }}
         run: eval "$PREPARE_COMMAND"
 
-      # Builds the .aab and registers it as a patchable release under
-      # pubspec's <name>+<build>.
-      - name: Shorebird release (App Bundle)
+      # A Shorebird release builds the .aab and registers it as a patchable
+      # release under pubspec's <name>+<build>.
+      - id: build
+        name: ${{ inputs.shorebird && 'Shorebird release (App Bundle)' || 'Flutter build (App Bundle)' }}
         env:
           FLUTTER_VERSION: ${{ steps.flutter.outputs.version }}
+          USE_SHOREBIRD: ${{ inputs.shorebird }}
         run: |
-          shorebird release android \
-            --flavor "$FLAVOR" \
-            --target "$ENTRY_POINT" \
-            --flutter-version="$FLUTTER_VERSION" \
-            --no-confirm
+          set -euo pipefail
+          set -- --target "$ENTRY_POINT"
+          if [ -n "$FLAVOR" ]; then
+            set -- "$@" --flavor "$FLAVOR"
+            variant="${FLAVOR}Release"
+            name="app-${FLAVOR}-release"
+          else
+            variant=release
+            name=app-release
+          fi
+          if [ "$USE_SHOREBIRD" = true ]; then
+            shorebird release android "$@" --flutter-version="$FLUTTER_VERSION" --no-confirm
+          else
+            flutter build appbundle --release "$@"
+          fi
+          out="$PWD/build/app/outputs"
+          mapping="$out/mapping/$variant/mapping.txt"
+          [ -f "$mapping" ] || mapping=''
+          {
+            echo "aab=$out/bundle/$variant/$name.aab"
+            echo "apk=$out/apk/$variant/$name.apk"
+            echo "mapping=$mapping"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build APK from the app bundle
         if: inputs.build-apk
-        run: |
-          AAB="build/app/outputs/bundle/${FLAVOR}Release/app-${FLAVOR}-release.aab" \
-          APK_OUT="build/app/outputs/apk/${FLAVOR}Release/app-${FLAVOR}-release.apk" \
-            bash "$CI_SCRIPTS/android-build-apk.sh"
+        env:
+          AAB: ${{ steps.build.outputs.aab }}
+          APK_OUT: ${{ steps.build.outputs.apk }}
+        run: bash "$CI_SCRIPTS/android-build-apk.sh"
 
       # upload-google-play reads "What's new" from files named whatsnew-<locale>.
-      - name: Stage Play release notes
+      - id: notes
+        name: Stage Play release notes
         if: inputs.upload && inputs.release-notes != ''
         env:
-          NOTES: ${{ inputs.release-notes }}
-          NOTES_LOCALE: ${{ inputs.release-notes-locale }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/whatsnew"
-          cp "$NOTES" "$RUNNER_TEMP/whatsnew/whatsnew-$NOTES_LOCALE"
+          NOTES_PATTERN: ${{ inputs.release-notes }}
+        run: bash "$CI_SCRIPTS/release-notes.sh" play "$RUNNER_TEMP/whatsnew"
 
       - name: Upload to Google Play
         if: inputs.upload && inputs.play-user-fraction == ''
@@ -185,11 +214,11 @@ jobs:
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ inputs.package-name }}
-          releaseFiles: ${{ env.OUT }}/bundle/${{ inputs.flavor }}Release/app-${{ inputs.flavor }}-release.aab
+          releaseFiles: ${{ steps.build.outputs.aab }}
           track: ${{ inputs.play-track }}
           status: completed
-          whatsNewDirectory: ${{ inputs.release-notes != '' && format('{0}/whatsnew', runner.temp) || '' }}
-          mappingFile: ${{ env.OUT }}/mapping/${{ inputs.flavor }}Release/mapping.txt
+          whatsNewDirectory: ${{ steps.notes.outputs.dir }}
+          mappingFile: ${{ steps.build.outputs.mapping }}
 
       - name: Upload to Google Play (staged rollout)
         if: inputs.upload && inputs.play-user-fraction != ''
@@ -197,12 +226,12 @@ jobs:
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ inputs.package-name }}
-          releaseFiles: ${{ env.OUT }}/bundle/${{ inputs.flavor }}Release/app-${{ inputs.flavor }}-release.aab
+          releaseFiles: ${{ steps.build.outputs.aab }}
           track: ${{ inputs.play-track }}
           status: inProgress
           userFraction: ${{ inputs.play-user-fraction }}
-          whatsNewDirectory: ${{ inputs.release-notes != '' && format('{0}/whatsnew', runner.temp) || '' }}
-          mappingFile: ${{ env.OUT }}/mapping/${{ inputs.flavor }}Release/mapping.txt
+          whatsNewDirectory: ${{ steps.notes.outputs.dir }}
+          mappingFile: ${{ steps.build.outputs.mapping }}
 
       - name: Keep build outputs
         if: always()
@@ -211,9 +240,9 @@ jobs:
           name: android-release-${{ github.run_number }}
           if-no-files-found: ignore
           path: |
-            ${{ env.OUT }}/bundle/**/*.aab
-            ${{ env.OUT }}/apk/**/*.apk
-            ${{ env.OUT }}/mapping/**/mapping.txt
+            ${{ inputs.working-directory }}/build/app/outputs/bundle/**/*.aab
+            ${{ inputs.working-directory }}/build/app/outputs/apk/**/*.apk
+            ${{ inputs.working-directory }}/build/app/outputs/mapping/**/mapping.txt
 
       - name: Clean up secrets
         if: always()

@@ -29,7 +29,8 @@ Every workflow takes these inputs:
 
 | Input | Default | |
 | --- | --- | --- |
-| `flavor`, `entry-point` | required | `--flavor`, `--target` |
+| `flavor` | `''` | `--flavor` (and the iOS scheme). Empty = an app without flavors |
+| `entry-point` | `lib/main.dart` | `--target` |
 | `working-directory` | `.` | where the app's `pubspec.yaml` is |
 | `flutter-version` | `''` | empty = the app's `.fvmrc` |
 | `melos` | `false` | `melos bootstrap` after `flutter pub get` |
@@ -39,7 +40,9 @@ Every workflow takes these inputs:
 | `runs-on` | see the machines table | JSON array of labels |
 | `timeout-minutes` | 45–90 | |
 
-They also take these secrets: `SHOREBIRD_TOKEN` (required) and `DOT_ENV` (optional: the whole `.env` file, written before the build and deleted after it).
+Release workflows also take `shorebird` (default `true`). `false` builds with plain `flutter build appbundle` / `flutter build ipa` and never contacts the Shorebird server: use it for test builds that must not register a release.
+
+They also take these secrets: `SHOREBIRD_TOKEN` (needed unless `shorebird` is `false`) and `DOT_ENV` (optional: the whole `.env` file, written before the build and deleted after it).
 
 iOS workflows also take these inputs and secrets:
 
@@ -47,18 +50,20 @@ iOS workflows also take these inputs and secrets:
   - `bundle-id`
   - `xcode-version` (installed on the Mac as `/Applications/Xcode-<version>.app`)
   - `xcode-project` (default `ios/Runner.xcodeproj`)
-  - release only: `upload`, `submit-to-app-store`, `release-type` (`MANUAL`), `check-version`, `release-notes`
+  - release only: `upload`, `submit-to-app-store`, `release-type` (`MANUAL`), `check-version`, `release-notes`, `shorebird`
   - patch only: `release-version`, `allow-asset-diffs`
 - **Secrets:**
   - `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_IDENTIFIER`, `APP_STORE_CONNECT_PRIVATE_KEY`: an App Store Connect API key with the App Manager role
   - `CERTIFICATE_PRIVATE_KEY`: the private key of the Apple Distribution certificate. With a new key, the first run creates a new certificate.
+
+**Release notes.** `release-notes` is a glob, default `release_notes_*.txt` in `working-directory`. Each file is named `<anything>_<locale>.txt` (the Codemagic convention, e.g. `release_notes_en-US.txt`, `release_notes_ne-NP.txt`) and becomes that locale's "What's new" on Google Play and, when submitting for review, on the App Store. No matching file is not an error; an empty `release-notes` turns it off.
 
 Android workflows also take these inputs and secrets:
 
 - **Inputs:**
   - `package-name`
   - `runner`: `linux` or `macos`
-  - release only: `upload`, `play-track` (`production`), `play-user-fraction`, `build-apk`, `release-notes`
+  - release only: `upload`, `play-track` (`production`), `play-user-fraction`, `build-apk`, `release-notes`, `shorebird`
   - patch only: `release-version`, `track`
 - **Secrets:**
   - `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`

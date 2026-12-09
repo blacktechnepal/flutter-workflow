@@ -25,11 +25,12 @@ on:
         type: string
         default: .
       flavor:
+        description: Build flavor. Empty = an app without flavors.
         type: string
-        required: true
+        default: ''
       entry-point:
         type: string
-        required: true
+        default: lib/main.dart
       flutter-version:
         description: Empty = read .fvmrc. Used only for codegen and analysis; the patch is built with its release's Flutter.
         type: string
@@ -135,12 +136,13 @@ jobs:
         env:
           TRACK: ${{ inputs.track }}
         run: |
-          shorebird patch android \
-            --flavor "$FLAVOR" \
-            --target "$ENTRY_POINT" \
-            --release-version="$PATCH_RELEASE_VERSION" \
-            --track="$TRACK" \
-            --no-confirm
+          set -euo pipefail
+          set -- --target "$ENTRY_POINT" --release-version="$PATCH_RELEASE_VERSION" \
+            --track="$TRACK" --no-confirm
+          if [ -n "$FLAVOR" ]; then
+            set -- "$@" --flavor "$FLAVOR"
+          fi
+          shorebird patch android "$@"
 
       - name: Clean up secrets
         if: always()

@@ -21,11 +21,12 @@ on:
         type: string
         default: .
       flavor:
+        description: Build flavor. Empty = an app without flavors.
         type: string
-        required: true
+        default: ''
       entry-point:
         type: string
-        required: true
+        default: lib/main.dart
       bundle-id:
         type: string
         required: true
@@ -158,9 +159,12 @@ jobs:
           ALLOW_ASSET_DIFFS: ${{ inputs.allow-asset-diffs }}
         run: |
           set -euo pipefail
-          set -- --flavor "$FLAVOR" --target "$ENTRY_POINT" \
+          set -- --target "$ENTRY_POINT" \
             --release-version="$PATCH_RELEASE_VERSION" --track="$TRACK" \
             --export-options-plist="$EXPORT_OPTIONS" --no-confirm
+          if [ -n "$FLAVOR" ]; then
+            set -- "$@" --flavor "$FLAVOR"
+          fi
           if [ "$ALLOW_ASSET_DIFFS" = true ]; then
             set -- "$@" --allow-asset-diffs
           fi

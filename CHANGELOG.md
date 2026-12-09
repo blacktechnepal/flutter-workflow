@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+- Add `shorebird` input to release workflows: `false` builds with plain `flutter build`
+- Support apps without flavors: `flavor` defaults to empty, `entry-point` to `lib/main.dart`
+- Take release notes from every `release_notes_<locale>.txt`, Codemagic-style; drop `release-notes-locale`
 - Install codemagic-cli-tools in a venv on the system Python and Android command-line tools from Google, not Homebrew
+- Read the runner version from the release redirect, not the rate-limited API
 
 ## 1.0.0 (2026-12-09)
 

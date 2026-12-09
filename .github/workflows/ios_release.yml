@@ -1,4 +1,5 @@
-# Reusable: `shorebird release ios` on a self-hosted Mac, then upload to App
+# Reusable: iOS store release on a self-hosted Mac. `shorebird release ios`
+# (or a plain `flutter build ipa` with `shorebird: false`), then upload to App
 # Store Connect and (optionally) submit for review, held for a manual
 # release. See README.md for a calling example.
 name: iOS release
@@ -21,11 +22,12 @@ on:
         type: string
         default: .
       flavor:
+        description: Build flavor (also the Xcode scheme). Empty = an app without flavors.
         type: string
-        required: true
+        default: ''
       entry-point:
         type: string
-        required: true
+        default: lib/main.dart
       bundle-id:
         type: string
         required: true
@@ -40,6 +42,13 @@ on:
         description: Empty = read .fvmrc.
         type: string
         default: ''
+      shorebird:
+        description: >-
+          Build with `shorebird release ios` (registers a patchable release on
+          the Shorebird server). false = plain `flutter build ipa`, which never
+          contacts Shorebird.
+        type: boolean
+        default: true
       melos:
         type: boolean
         default: false
@@ -68,15 +77,15 @@ on:
         type: string
         default: MANUAL
       release-notes:
-        description: File with the "What's New" text, relative to working-directory. Empty = none.
+        description: >-
+          Glob of "What's New" files named <anything>_<locale>.txt, relative to
+          working-directory. Used when submitting for review. Empty = none.
         type: string
-        default: release_notes_en-US.txt
-      release-notes-locale:
-        type: string
-        default: en-US
+        default: release_notes_*.txt
     secrets:
       SHOREBIRD_TOKEN:
-        required: true
+        description: Required when `shorebird` is true.
+        required: false
       APP_STORE_CONNECT_ISSUER_ID:
         required: true
       APP_STORE_CONNECT_KEY_IDENTIFIER:
@@ -141,7 +150,8 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           precache: ios
 
-      - uses: ./.flutter-workflow/actions/setup-shorebird
+      - if: inputs.shorebird
+        uses: ./.flutter-workflow/actions/setup-shorebird
         with:
           flavor: ${{ inputs.flavor }}
           working-directory: ${{ inputs.working-directory }}
@@ -165,19 +175,21 @@ jobs:
           xcode-project: ${{ inputs.xcode-project }}
           working-directory: ${{ inputs.working-directory }}
 
-      - name: Shorebird release (IPA)
+      - name: ${{ inputs.shorebird && 'Shorebird release (IPA)' || 'Flutter build (IPA)' }}
         env:
           FLUTTER_VERSION: ${{ steps.flutter.outputs.version }}
           EXPORT_OPTIONS: ${{ steps.signing.outputs.export-options-plist }}
+          USE_SHOREBIRD: ${{ inputs.shorebird }}
         run: |
           set -o pipefail
-          if shorebird release ios \
-            --flavor "$FLAVOR" \
-            --target "$ENTRY_POINT" \
-            --flutter-version="$FLUTTER_VERSION" \
-            --export-options-plist="$EXPORT_OPTIONS" \
-            --no-confirm; then
-            exit 0
+          set -- --target "$ENTRY_POINT" --export-options-plist="$EXPORT_OPTIONS"
+          if [ -n "$FLAVOR" ]; then
+            set -- "$@" --flavor "$FLAVOR"
+          fi
+          if [ "$USE_SHOREBIRD" = true ]; then
+            shorebird release ios "$@" --flutter-version="$FLUTTER_VERSION" --no-confirm && exit 0
+          else
+            flutter build ipa --release "$@" && exit 0
           fi
           bash "$CI_SCRIPTS/ios-cocoapods-diagnostics.sh"
           exit 1
@@ -187,8 +199,7 @@ jobs:
         env:
           SUBMIT: ${{ inputs.submit-to-app-store }}
           RELEASE_TYPE: ${{ inputs.release-type }}
-          NOTES: ${{ inputs.release-notes }}
-          NOTES_LOCALE: ${{ inputs.release-notes-locale }}
+          NOTES_PATTERN: ${{ inputs.release-notes }}
         run: |
           set -euo pipefail
           ipa=''
@@ -199,8 +210,12 @@ jobs:
           set -- --path "$ipa"
           if [ "$SUBMIT" = true ]; then
             set -- "$@" --app-store --cancel-previous-submissions --release-type "$RELEASE_TYPE"
-            if [ -n "$NOTES" ]; then
-              set -- "$@" --locale "$NOTES_LOCALE" --whats-new "@file:$NOTES"
+            if [ -n "$NOTES_PATTERN" ]; then
+              localizations="$RUNNER_TEMP/app-store-localizations.json"
+              bash "$CI_SCRIPTS/release-notes.sh" appstore "$localizations"
+              if [ -f "$localizations" ]; then
+                set -- "$@" --app-store-version-localizations "@file:$localizations"
+              fi
             fi
           fi
           app-store-connect publish "$@"
