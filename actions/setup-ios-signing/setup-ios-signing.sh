@@ -22,9 +22,19 @@ echo "CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
 
 # With --create, a distribution certificate is created for
 # CERTIFICATE_PRIVATE_KEY when none exists for that key yet.
+# Exact ids only: by default a bundle id also matches every id that starts
+# with it, which would create profiles for unrelated apps such as a
+# com.example.app.beta sibling.
 app-store-connect fetch-signing-files "$BUNDLE_ID" \
-  --platform IOS --type IOS_APP_STORE --create \
+  --platform IOS --type IOS_APP_STORE --create --strict-match-identifier \
   --certificates-dir "$certificates"
+# Extensions share the certificate; only their profiles are kept.
+for id in ${EXTENSION_BUNDLE_IDS//,/ }; do
+  app-store-connect fetch-signing-files "$id" \
+    --platform IOS --type IOS_APP_STORE --create --strict-match-identifier \
+    --certificates-dir "$RUNNER_TEMP/extension-certificates"
+done
+rm -rf "$RUNNER_TEMP/extension-certificates"
 keychain add-certificates --path "$keychain_path" --certificate "$certificates/*.p12"
 
 # manageAppVersionAndBuildNumber=false: Xcode must not rewrite the build

@@ -8,8 +8,13 @@ description: >-
   environment. Always run actions/cleanup afterwards.
 inputs:
   bundle-id:
-    description: The app's bundle id. Profiles are also fetched for ids under it (extensions).
+    description: The app's bundle id. Matched exactly.
     required: true
+  extension-bundle-ids:
+    description: >-
+      Bundle ids of app extensions (widgets, notification service, ...),
+      separated by spaces or commas. Each gets its own App Store profile.
+    default: ''
   xcode-project:
     description: Xcode project to apply the profiles to, relative to working-directory.
     default: ios/Runner.xcodeproj
@@ -26,5 +31,6 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         BUNDLE_ID: ${{ inputs.bundle-id }}
+        EXTENSION_BUNDLE_IDS: ${{ inputs.extension-bundle-ids }}
         XCODE_PROJECT: ${{ inputs.xcode-project }}
       run: bash "$GITHUB_ACTION_PATH/setup-ios-signing.sh"

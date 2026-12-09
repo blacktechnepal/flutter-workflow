@@ -47,7 +47,7 @@ They also take these secrets: `SHOREBIRD_TOKEN` (needed unless `shorebird` is `f
 iOS workflows also take these inputs and secrets:
 
 - **Inputs:**
-  - `bundle-id`
+  - `bundle-id` (matched exactly) and `extension-bundle-ids` (app extensions, if any)
   - `xcode-version` (installed on the Mac as `/Applications/Xcode-<version>.app`)
   - `xcode-project` (default `ios/Runner.xcodeproj`)
   - release only: `upload`, `submit-to-app-store`, `release-type` (`MANUAL`), `check-version`, `release-notes`, `shorebird`

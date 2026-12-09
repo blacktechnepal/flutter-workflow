@@ -31,6 +31,10 @@ on:
       bundle-id:
         type: string
         required: true
+      extension-bundle-ids:
+        description: Bundle ids of app extensions, separated by spaces or commas. Empty = none.
+        type: string
+        default: ''
       xcode-version:
         description: Installed as /Applications/Xcode-<version>.app on the runner. A release and its patches must use the same one.
         type: string
@@ -172,6 +176,7 @@ jobs:
         uses: ./.flutter-workflow/actions/setup-ios-signing
         with:
           bundle-id: ${{ inputs.bundle-id }}
+          extension-bundle-ids: ${{ inputs.extension-bundle-ids }}
           xcode-project: ${{ inputs.xcode-project }}
           working-directory: ${{ inputs.working-directory }}
 
