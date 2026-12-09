@@ -1,0 +1,173 @@
+# Reusable: `shorebird patch ios` (over the air, no store review) on a
+# self-hosted Mac. Build a patch on the same machine type and Xcode as the
+# release it patches: a different toolchain can make an unchanged app look
+# like a native change, which Shorebird refuses.
+name: iOS patch
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        type: string
+        default: '["self-hosted","macos","ios"]'
+      workflow-ref:
+        description: Ref of this repo (flutter-workflow) to take the actions from. Keep it equal to the ref after `@` in `uses:`.
+        type: string
+        default: v1
+      timeout-minutes:
+        type: number
+        default: 60
+      working-directory:
+        type: string
+        default: .
+      flavor:
+        type: string
+        required: true
+      entry-point:
+        type: string
+        required: true
+      bundle-id:
+        type: string
+        required: true
+      xcode-version:
+        description: Must equal the Xcode the release was built with.
+        type: string
+        required: true
+      xcode-project:
+        type: string
+        default: ios/Runner.xcodeproj
+      flutter-version:
+        description: Empty = read .fvmrc. Used only for codegen and analysis; the patch is built with its release's Flutter.
+        type: string
+        default: ''
+      melos:
+        type: boolean
+        default: false
+      pre-command:
+        type: string
+        default: ''
+      prepare-command:
+        type: string
+        default: ''
+      release-version:
+        description: Release to patch as <name>+<build>. "pubspec" = the version on the branch.
+        type: string
+        default: pubspec
+      track:
+        type: string
+        default: stable
+      allow-asset-diffs:
+        description: >-
+          Xcode re-encodes asset catalogs on every build, so Assets.car never
+          matches byte for byte. Patches never carry it; native diffs still block.
+        type: boolean
+        default: true
+    secrets:
+      SHOREBIRD_TOKEN:
+        required: true
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: true
+      APP_STORE_CONNECT_KEY_IDENTIFIER:
+        required: true
+      APP_STORE_CONNECT_PRIVATE_KEY:
+        required: true
+      CERTIFICATE_PRIVATE_KEY:
+        required: true
+      DOT_ENV:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    name: iOS patch (Shorebird)
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+      FLAVOR: ${{ inputs.flavor }}
+      ENTRY_POINT: ${{ inputs.entry-point }}
+      REQUESTED_RELEASE: ${{ inputs.release-version }}
+      CI_SCRIPTS: ${{ github.workspace }}/.flutter-workflow/scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out flutter-workflow@${{ inputs.workflow-ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blacktechnepal/flutter-workflow
+          ref: ${{ inputs.workflow-ref }}
+          path: .flutter-workflow
+
+      - name: Pre-command
+        if: inputs.pre-command != ''
+        env:
+          PRE_COMMAND: ${{ inputs.pre-command }}
+        run: eval "$PRE_COMMAND"
+
+      - name: Resolve release to patch
+        run: bash "$CI_SCRIPTS/resolve-release-version.sh"
+
+      - uses: ./.flutter-workflow/actions/setup-xcode
+        with:
+          version: ${{ inputs.xcode-version }}
+
+      - uses: ./.flutter-workflow/actions/setup-flutter
+        with:
+          version: ${{ inputs.flutter-version }}
+          working-directory: ${{ inputs.working-directory }}
+          precache: ios
+
+      - uses: ./.flutter-workflow/actions/setup-shorebird
+        with:
+          flavor: ${{ inputs.flavor }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - uses: ./.flutter-workflow/actions/bootstrap
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          dot-env: ${{ secrets.DOT_ENV }}
+          melos: ${{ inputs.melos }}
+
+      - name: Prepare-command
+        if: inputs.prepare-command != ''
+        env:
+          PREPARE_COMMAND: ${{ inputs.prepare-command }}
+        run: eval "$PREPARE_COMMAND"
+
+      - id: signing
+        uses: ./.flutter-workflow/actions/setup-ios-signing
+        with:
+          bundle-id: ${{ inputs.bundle-id }}
+          xcode-project: ${{ inputs.xcode-project }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Shorebird patch
+        env:
+          EXPORT_OPTIONS: ${{ steps.signing.outputs.export-options-plist }}
+          TRACK: ${{ inputs.track }}
+          ALLOW_ASSET_DIFFS: ${{ inputs.allow-asset-diffs }}
+        run: |
+          set -euo pipefail
+          set -- --flavor "$FLAVOR" --target "$ENTRY_POINT" \
+            --release-version="$PATCH_RELEASE_VERSION" --track="$TRACK" \
+            --export-options-plist="$EXPORT_OPTIONS" --no-confirm
+          if [ "$ALLOW_ASSET_DIFFS" = true ]; then
+            set -- "$@" --allow-asset-diffs
+          fi
+          shorebird patch ios "$@"
+
+      - name: Clean up secrets
+        if: always()
+        uses: ./.flutter-workflow/actions/cleanup
+        with:
+          working-directory: ${{ inputs.working-directory }}

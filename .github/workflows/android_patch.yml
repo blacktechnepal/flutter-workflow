@@ -1,0 +1,149 @@
+# Reusable: `shorebird patch android` (over the air, no store review).
+# Dart changes only: Shorebird refuses native or asset changes. Build a patch
+# on the same runner type as its release.
+name: Android patch
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "'linux' (default) or 'macos'. Ignored when runs-on is set."
+        type: string
+        default: linux
+      runs-on:
+        description: JSON array of runner labels. Empty = chosen by `runner`.
+        type: string
+        default: ''
+      workflow-ref:
+        description: Ref of this repo (flutter-workflow) to take the actions from. Keep it equal to the ref after `@` in `uses:`.
+        type: string
+        default: v1
+      timeout-minutes:
+        type: number
+        default: 45
+      working-directory:
+        type: string
+        default: .
+      flavor:
+        type: string
+        required: true
+      entry-point:
+        type: string
+        required: true
+      flutter-version:
+        description: Empty = read .fvmrc. Used only for codegen and analysis; the patch is built with its release's Flutter.
+        type: string
+        default: ''
+      melos:
+        type: boolean
+        default: false
+      pre-command:
+        type: string
+        default: ''
+      prepare-command:
+        type: string
+        default: ''
+      release-version:
+        description: Release to patch as <name>+<build>. "pubspec" = the version on the branch.
+        type: string
+        default: pubspec
+      track:
+        type: string
+        default: stable
+    secrets:
+      SHOREBIRD_TOKEN:
+        required: true
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_STORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      DOT_ENV:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    name: Android patch (Shorebird)
+    runs-on: ${{ fromJSON(inputs.runs-on != '' && inputs.runs-on || (inputs.runner == 'macos' && '["self-hosted","macos","android"]' || '["self-hosted","linux","android"]')) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      FLAVOR: ${{ inputs.flavor }}
+      ENTRY_POINT: ${{ inputs.entry-point }}
+      REQUESTED_RELEASE: ${{ inputs.release-version }}
+      CI_SCRIPTS: ${{ github.workspace }}/.flutter-workflow/scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out flutter-workflow@${{ inputs.workflow-ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blacktechnepal/flutter-workflow
+          ref: ${{ inputs.workflow-ref }}
+          path: .flutter-workflow
+
+      - name: Pre-command
+        if: inputs.pre-command != ''
+        env:
+          PRE_COMMAND: ${{ inputs.pre-command }}
+        run: eval "$PRE_COMMAND"
+
+      - name: Resolve release to patch
+        run: bash "$CI_SCRIPTS/resolve-release-version.sh"
+
+      - uses: ./.flutter-workflow/actions/setup-flutter
+        with:
+          version: ${{ inputs.flutter-version }}
+          working-directory: ${{ inputs.working-directory }}
+          precache: android
+
+      - uses: ./.flutter-workflow/actions/setup-android
+        with:
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - uses: ./.flutter-workflow/actions/setup-shorebird
+        with:
+          flavor: ${{ inputs.flavor }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - uses: ./.flutter-workflow/actions/bootstrap
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          dot-env: ${{ secrets.DOT_ENV }}
+          melos: ${{ inputs.melos }}
+
+      - name: Prepare-command
+        if: inputs.prepare-command != ''
+        env:
+          PREPARE_COMMAND: ${{ inputs.prepare-command }}
+        run: eval "$PREPARE_COMMAND"
+
+      - name: Shorebird patch
+        env:
+          TRACK: ${{ inputs.track }}
+        run: |
+          shorebird patch android \
+            --flavor "$FLAVOR" \
+            --target "$ENTRY_POINT" \
+            --release-version="$PATCH_RELEASE_VERSION" \
+            --track="$TRACK" \
+            --no-confirm
+
+      - name: Clean up secrets
+        if: always()
+        uses: ./.flutter-workflow/actions/cleanup
+        with:
+          working-directory: ${{ inputs.working-directory }}

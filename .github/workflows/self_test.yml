@@ -1,0 +1,37 @@
+# This repo's own checks. Public repo: GitHub-hosted runners only, never
+# self-hosted, so a fork's pull request can never run on our machines.
+name: Self test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: |
+          shellcheck --version | head -2
+          shellcheck -x host/lib/ci-lib.sh host/hooks/*.sh host/bin/ci-janitor \
+            host/macos/*.sh host/test/*.sh actions/*/*.sh scripts/*.sh
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+
+  host-scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # /bin/bash on purpose: on macOS that is the 3.2 a self-hosted Mac runner uses.
+      - run: /bin/bash host/test/smoke.sh

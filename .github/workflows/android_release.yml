@@ -1,0 +1,222 @@
+# Reusable: `shorebird release android` → Google Play, plus a side-load APK.
+# Runs on a Linux runner by default; `runner: macos` sends it to a Mac runner.
+name: Android release
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "'linux' (default) or 'macos'. Ignored when runs-on is set."
+        type: string
+        default: linux
+      runs-on:
+        description: JSON array of runner labels. Empty = chosen by `runner`.
+        type: string
+        default: ''
+      workflow-ref:
+        description: Ref of this repo (flutter-workflow) to take the actions from. Keep it equal to the ref after `@` in `uses:`.
+        type: string
+        default: v1
+      timeout-minutes:
+        type: number
+        default: 60
+      working-directory:
+        type: string
+        default: .
+      flavor:
+        type: string
+        required: true
+      entry-point:
+        type: string
+        required: true
+      package-name:
+        type: string
+        required: true
+      flutter-version:
+        description: Empty = read .fvmrc.
+        type: string
+        default: ''
+      melos:
+        type: boolean
+        default: false
+      pre-command:
+        description: Runs right after checkout, before any setup. For checks that should fail in seconds.
+        type: string
+        default: ''
+      prepare-command:
+        description: Runs after dependencies are resolved. Codegen, analysis, app checks.
+        type: string
+        default: ''
+      build-apk:
+        description: Also build a universal APK from the bundle, kept as an artifact.
+        type: boolean
+        default: true
+      upload:
+        description: Upload to Google Play. false = build only.
+        type: boolean
+        default: true
+      play-track:
+        type: string
+        default: production
+      play-user-fraction:
+        description: Staged rollout fraction, e.g. '0.2'. Empty = 100 %.
+        type: string
+        default: ''
+      release-notes:
+        description: File with the "What's new" text, relative to working-directory. Empty = none.
+        type: string
+        default: release_notes_en-US.txt
+      release-notes-locale:
+        type: string
+        default: en-US
+    secrets:
+      SHOREBIRD_TOKEN:
+        required: true
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_STORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
+      DOT_ENV:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Android release
+    runs-on: ${{ fromJSON(inputs.runs-on != '' && inputs.runs-on || (inputs.runner == 'macos' && '["self-hosted","macos","android"]' || '["self-hosted","linux","android"]')) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      FLAVOR: ${{ inputs.flavor }}
+      ENTRY_POINT: ${{ inputs.entry-point }}
+      CI_SCRIPTS: ${{ github.workspace }}/.flutter-workflow/scripts
+      OUT: ${{ inputs.working-directory }}/build/app/outputs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out flutter-workflow@${{ inputs.workflow-ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blacktechnepal/flutter-workflow
+          ref: ${{ inputs.workflow-ref }}
+          path: .flutter-workflow
+
+      - name: Pre-command
+        if: inputs.pre-command != ''
+        env:
+          PRE_COMMAND: ${{ inputs.pre-command }}
+        run: eval "$PRE_COMMAND"
+
+      - id: flutter
+        uses: ./.flutter-workflow/actions/setup-flutter
+        with:
+          version: ${{ inputs.flutter-version }}
+          working-directory: ${{ inputs.working-directory }}
+          precache: android
+
+      - uses: ./.flutter-workflow/actions/setup-android
+        with:
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - uses: ./.flutter-workflow/actions/setup-shorebird
+        with:
+          flavor: ${{ inputs.flavor }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - uses: ./.flutter-workflow/actions/bootstrap
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          dot-env: ${{ secrets.DOT_ENV }}
+          melos: ${{ inputs.melos }}
+
+      - name: Prepare-command
+        if: inputs.prepare-command != ''
+        env:
+          PREPARE_COMMAND: ${{ inputs.prepare-command }}
+        run: eval "$PREPARE_COMMAND"
+
+      # Builds the .aab and registers it as a patchable release under
+      # pubspec's <name>+<build>.
+      - name: Shorebird release (App Bundle)
+        env:
+          FLUTTER_VERSION: ${{ steps.flutter.outputs.version }}
+        run: |
+          shorebird release android \
+            --flavor "$FLAVOR" \
+            --target "$ENTRY_POINT" \
+            --flutter-version="$FLUTTER_VERSION" \
+            --no-confirm
+
+      - name: Build APK from the app bundle
+        if: inputs.build-apk
+        run: |
+          AAB="build/app/outputs/bundle/${FLAVOR}Release/app-${FLAVOR}-release.aab" \
+          APK_OUT="build/app/outputs/apk/${FLAVOR}Release/app-${FLAVOR}-release.apk" \
+            bash "$CI_SCRIPTS/android-build-apk.sh"
+
+      # upload-google-play reads "What's new" from files named whatsnew-<locale>.
+      - name: Stage Play release notes
+        if: inputs.upload && inputs.release-notes != ''
+        env:
+          NOTES: ${{ inputs.release-notes }}
+          NOTES_LOCALE: ${{ inputs.release-notes-locale }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/whatsnew"
+          cp "$NOTES" "$RUNNER_TEMP/whatsnew/whatsnew-$NOTES_LOCALE"
+
+      - name: Upload to Google Play
+        if: inputs.upload && inputs.play-user-fraction == ''
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ inputs.package-name }}
+          releaseFiles: ${{ env.OUT }}/bundle/${{ inputs.flavor }}Release/app-${{ inputs.flavor }}-release.aab
+          track: ${{ inputs.play-track }}
+          status: completed
+          whatsNewDirectory: ${{ inputs.release-notes != '' && format('{0}/whatsnew', runner.temp) || '' }}
+          mappingFile: ${{ env.OUT }}/mapping/${{ inputs.flavor }}Release/mapping.txt
+
+      - name: Upload to Google Play (staged rollout)
+        if: inputs.upload && inputs.play-user-fraction != ''
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ inputs.package-name }}
+          releaseFiles: ${{ env.OUT }}/bundle/${{ inputs.flavor }}Release/app-${{ inputs.flavor }}-release.aab
+          track: ${{ inputs.play-track }}
+          status: inProgress
+          userFraction: ${{ inputs.play-user-fraction }}
+          whatsNewDirectory: ${{ inputs.release-notes != '' && format('{0}/whatsnew', runner.temp) || '' }}
+          mappingFile: ${{ env.OUT }}/mapping/${{ inputs.flavor }}Release/mapping.txt
+
+      - name: Keep build outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release-${{ github.run_number }}
+          if-no-files-found: ignore
+          path: |
+            ${{ env.OUT }}/bundle/**/*.aab
+            ${{ env.OUT }}/apk/**/*.apk
+            ${{ env.OUT }}/mapping/**/mapping.txt
+
+      - name: Clean up secrets
+        if: always()
+        uses: ./.flutter-workflow/actions/cleanup
+        with:
+          working-directory: ${{ inputs.working-directory }}

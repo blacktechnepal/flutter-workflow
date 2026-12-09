@@ -1,0 +1,216 @@
+# Reusable: `shorebird release ios` on a self-hosted Mac, then upload to App
+# Store Connect and (optionally) submit for review, held for a manual
+# release. See README.md for a calling example.
+name: iOS release
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: JSON array of runner labels.
+        type: string
+        default: '["self-hosted","macos","ios"]'
+      workflow-ref:
+        description: Ref of this repo (flutter-workflow) to take the actions from. Keep it equal to the ref after `@` in `uses:`.
+        type: string
+        default: v1
+      timeout-minutes:
+        type: number
+        default: 90
+      working-directory:
+        type: string
+        default: .
+      flavor:
+        type: string
+        required: true
+      entry-point:
+        type: string
+        required: true
+      bundle-id:
+        type: string
+        required: true
+      xcode-version:
+        description: Installed as /Applications/Xcode-<version>.app on the runner. A release and its patches must use the same one.
+        type: string
+        required: true
+      xcode-project:
+        type: string
+        default: ios/Runner.xcodeproj
+      flutter-version:
+        description: Empty = read .fvmrc.
+        type: string
+        default: ''
+      melos:
+        type: boolean
+        default: false
+      pre-command:
+        description: Runs right after checkout, before any setup. For checks that should fail in seconds.
+        type: string
+        default: ''
+      prepare-command:
+        description: Runs after dependencies are resolved. Codegen, analysis, app checks.
+        type: string
+        default: ''
+      check-version:
+        description: Fail early when App Store Connect already has this version name or build number. Only when uploading.
+        type: boolean
+        default: true
+      upload:
+        description: Upload the IPA to App Store Connect. false = build and sign only.
+        type: boolean
+        default: true
+      submit-to-app-store:
+        description: Submit the uploaded build for App Store review.
+        type: boolean
+        default: true
+      release-type:
+        description: MANUAL (hold after approval), AFTER_APPROVAL or SCHEDULED.
+        type: string
+        default: MANUAL
+      release-notes:
+        description: File with the "What's New" text, relative to working-directory. Empty = none.
+        type: string
+        default: release_notes_en-US.txt
+      release-notes-locale:
+        type: string
+        default: en-US
+    secrets:
+      SHOREBIRD_TOKEN:
+        required: true
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: true
+      APP_STORE_CONNECT_KEY_IDENTIFIER:
+        required: true
+      APP_STORE_CONNECT_PRIVATE_KEY:
+        required: true
+      CERTIFICATE_PRIVATE_KEY:
+        required: true
+      DOT_ENV:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: iOS release
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+      BUNDLE_ID: ${{ inputs.bundle-id }}
+      FLAVOR: ${{ inputs.flavor }}
+      ENTRY_POINT: ${{ inputs.entry-point }}
+      CI_SCRIPTS: ${{ github.workspace }}/.flutter-workflow/scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out flutter-workflow@${{ inputs.workflow-ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blacktechnepal/flutter-workflow
+          ref: ${{ inputs.workflow-ref }}
+          path: .flutter-workflow
+
+      - name: Pre-command
+        if: inputs.pre-command != ''
+        env:
+          PRE_COMMAND: ${{ inputs.pre-command }}
+        run: eval "$PRE_COMMAND"
+
+      - name: Check version is new
+        if: inputs.upload && inputs.check-version
+        run: bash "$CI_SCRIPTS/ios-check-version.sh"
+
+      - uses: ./.flutter-workflow/actions/setup-xcode
+        with:
+          version: ${{ inputs.xcode-version }}
+
+      - id: flutter
+        uses: ./.flutter-workflow/actions/setup-flutter
+        with:
+          version: ${{ inputs.flutter-version }}
+          working-directory: ${{ inputs.working-directory }}
+          precache: ios
+
+      - uses: ./.flutter-workflow/actions/setup-shorebird
+        with:
+          flavor: ${{ inputs.flavor }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - uses: ./.flutter-workflow/actions/bootstrap
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          dot-env: ${{ secrets.DOT_ENV }}
+          melos: ${{ inputs.melos }}
+
+      - name: Prepare-command
+        if: inputs.prepare-command != ''
+        env:
+          PREPARE_COMMAND: ${{ inputs.prepare-command }}
+        run: eval "$PREPARE_COMMAND"
+
+      - id: signing
+        uses: ./.flutter-workflow/actions/setup-ios-signing
+        with:
+          bundle-id: ${{ inputs.bundle-id }}
+          xcode-project: ${{ inputs.xcode-project }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Shorebird release (IPA)
+        env:
+          FLUTTER_VERSION: ${{ steps.flutter.outputs.version }}
+          EXPORT_OPTIONS: ${{ steps.signing.outputs.export-options-plist }}
+        run: |
+          set -o pipefail
+          if shorebird release ios \
+            --flavor "$FLAVOR" \
+            --target "$ENTRY_POINT" \
+            --flutter-version="$FLUTTER_VERSION" \
+            --export-options-plist="$EXPORT_OPTIONS" \
+            --no-confirm; then
+            exit 0
+          fi
+          bash "$CI_SCRIPTS/ios-cocoapods-diagnostics.sh"
+          exit 1
+
+      - name: Upload to App Store Connect
+        if: inputs.upload
+        env:
+          SUBMIT: ${{ inputs.submit-to-app-store }}
+          RELEASE_TYPE: ${{ inputs.release-type }}
+          NOTES: ${{ inputs.release-notes }}
+          NOTES_LOCALE: ${{ inputs.release-notes-locale }}
+        run: |
+          set -euo pipefail
+          ipa=$(ls build/ios/ipa/*.ipa | head -1)
+          set -- --path "$ipa"
+          if [ "$SUBMIT" = true ]; then
+            set -- "$@" --app-store --cancel-previous-submissions --release-type "$RELEASE_TYPE"
+            if [ -n "$NOTES" ]; then
+              set -- "$@" --locale "$NOTES_LOCALE" --whats-new "@file:$NOTES"
+            fi
+          fi
+          app-store-connect publish "$@"
+
+      - name: Keep build outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-release-${{ github.run_number }}
+          if-no-files-found: ignore
+          path: ${{ inputs.working-directory }}/build/ios/ipa/*.ipa
+
+      - name: Clean up secrets
+        if: always()
+        uses: ./.flutter-workflow/actions/cleanup
+        with:
+          working-directory: ${{ inputs.working-directory }}
