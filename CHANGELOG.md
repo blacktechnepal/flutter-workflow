@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.2 (2026-12-09)
+
 - Install the app's NDK with sdkmanager in `setup-android` and repair a nested NDK install
 
 ## 1.1.1 (2026-12-09)
