@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-12-09)
+
 - Add `shorebird` input to release workflows: `false` builds with plain `flutter build`
 - Support apps without flavors: `flavor` defaults to empty, `entry-point` to `lib/main.dart`
 - Take release notes from every `release_notes_<locale>.txt`, Codemagic-style; drop `release-notes-locale`
