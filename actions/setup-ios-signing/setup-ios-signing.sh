@@ -13,7 +13,9 @@ done
 
 keychain_path="$RUNNER_TEMP/ci-signing.keychain-db"
 certificates="$RUNNER_TEMP/certificates"
+profiles="$RUNNER_TEMP/profiles"
 export_options="$RUNNER_TEMP/export_options.plist"
+xcode_profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 
 # Makes the temporary keychain the default for this session until
 # actions/cleanup (or the job-completed hook) restores the login keychain.
@@ -32,22 +34,32 @@ security list-keychains -d user -s "$keychain_path" /Library/Keychains/System.ke
 # com.example.app.beta sibling.
 app-store-connect fetch-signing-files "$BUNDLE_ID" \
   --platform IOS --type IOS_APP_STORE --create --strict-match-identifier \
-  --certificates-dir "$certificates"
+  --certificates-dir "$certificates" --profiles-dir "$profiles"
 # Extensions share the certificate; only their profiles are kept.
 for id in ${EXTENSION_BUNDLE_IDS//,/ }; do
   app-store-connect fetch-signing-files "$id" \
     --platform IOS --type IOS_APP_STORE --create --strict-match-identifier \
-    --certificates-dir "$RUNNER_TEMP/extension-certificates"
+    --certificates-dir "$RUNNER_TEMP/extension-certificates" --profiles-dir "$profiles"
 done
 rm -rf "$RUNNER_TEMP/extension-certificates"
 keychain add-certificates --path "$keychain_path" --certificate "$certificates/*.p12"
 
+# xcodebuild looks profiles up in Xcode's folder, so install them there too.
+mkdir -p "$xcode_profiles"
+cp "$profiles"/*.mobileprovision "$xcode_profiles/"
+
+# Only the profiles fetched above. By default use-profiles scans Xcode's whole
+# folder and can pick an Xcode-managed "iOS Team Store Provisioning Profile"
+# left by someone signing in Xcode on this Mac. That keeps the project on
+# automatic signing, which archives with an Apple Development identity the
+# signing keychain doesn't have ("No signing certificate iOS Development").
 # manageAppVersionAndBuildNumber=false: Xcode must not rewrite the build
 # number at export, or the build stops matching its Shorebird release.
 xcode-project use-profiles \
   --project "$XCODE_PROJECT" \
+  --profile "$profiles/*.mobileprovision" \
   --export-options-plist "$export_options" \
   --custom-export-options '{"manageAppVersionAndBuildNumber": false}'
 
-rm -rf "$certificates"
+rm -rf "$certificates" "$profiles"
 echo "export-options-plist=$export_options" >> "$GITHUB_OUTPUT"
