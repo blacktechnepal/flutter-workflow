@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.1.4
+
+- Apply only the freshly fetched App Store profiles in `setup-ios-signing`, so an Xcode-managed profile on the runner can't switch the archive to automatic signing and fail with "No signing certificate iOS Development"
+
 ## 1.1.3
 
 - Search only the job's signing keychain in `setup-ios-signing`, so a locked login keychain's identities can't fail codesign with `errSecInternalComponent`; `cleanup` and the job-completed hook restore the login keychain's search list
