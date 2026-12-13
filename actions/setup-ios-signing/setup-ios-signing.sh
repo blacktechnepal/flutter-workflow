@@ -19,6 +19,11 @@ export_options="$RUNNER_TEMP/export_options.plist"
 # actions/cleanup (or the job-completed hook) restores the login keychain.
 keychain initialize --path "$keychain_path"
 echo "CI_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
+# Search only this keychain (plus System, for Apple's root certificates).
+# Left in the list, the login keychain's own identities (a personal "Apple
+# Development" cert) win for projects that sign with "iPhone Developer", and
+# a locked login keychain then fails codesign with errSecInternalComponent.
+security list-keychains -d user -s "$keychain_path" /Library/Keychains/System.keychain
 
 # With --create, a distribution certificate is created for
 # CERTIFICATE_PRIVATE_KEY when none exists for that key yet.

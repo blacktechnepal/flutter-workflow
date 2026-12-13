@@ -36,6 +36,7 @@ if [ "$(uname -s)" = Darwin ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP
     "$RUNNER_TEMP"/*)
       login="$HOME/Library/Keychains/login.keychain-db"
       [ -f "$login" ] && security default-keychain -d user -s "$login" 2>/dev/null
+      [ -f "$login" ] && security list-keychains -d user -s "$login" 2>/dev/null
       ;;
   esac
   for kc in "$RUNNER_TEMP"/*.keychain-db; do

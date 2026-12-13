@@ -16,6 +16,7 @@ runs:
         rm -f .env "${RUNNER_TEMP:-/nonexistent}/upload-keystore.jks"
         if [ "$(uname -s)" = Darwin ] && [ -n "${CI_KEYCHAIN:-}" ]; then
           keychain use-login > /dev/null 2>&1 || true
+          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" 2> /dev/null || true
           security delete-keychain "$CI_KEYCHAIN" 2> /dev/null || true
         fi
         rm -rf "${RUNNER_TEMP:-/nonexistent}/certificates" "${RUNNER_TEMP:-/nonexistent}/export_options.plist"
